@@ -224,7 +224,8 @@ def detect(
             v = vals.get(sig)
             if v is None:
                 continue
-            is_nan = isinstance(v, float) and math.isnan(v)
+            # `v != v` 是 NaN 的定义；非 NaN 的 float 一定等于自己。
+            is_nan = isinstance(v, float) and v != v
             b = per_kind[sig]
             if b is None:
                 # 没有基线 = **不判定**，不是「正常」。这两件事必须分开报，

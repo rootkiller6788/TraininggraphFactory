@@ -569,7 +569,8 @@ def _build_step_table(
             # 是 nan（nan 沿加法传播）。先求和再判，省掉生成器构造与一次全表
             # 遍历；`sum` 本身不动，因此逐位结果与原来完全一致。
             total = sum(vs)
-            values[sig] = float("nan") if math.isnan(total) else total / len(vs)
+            # `total != total` 就是 NaN 的定义；非 NaN 的 float 一定等于自己。
+            values[sig] = float("nan") if total != total else total / len(vs)
             n_samples += len(vs)
         # `job` 自带的信号：步耗时就是步边界之差；lr 由 `align` 的索引遍历
         # 顺路收好（那次本来就要扫全部事件），这里不必再走一遍事件流。

@@ -239,7 +239,8 @@ def fit_baseline(
     xs: list[float] = []
     ys: list[float] = []
     for s, v in samples:
-        if v is None or math.isnan(v):
+        # `v != v` 是 NaN 的定义；非 NaN 的数值一定等于自己。
+        if v is None or v != v:
             continue
         xs.append(float(s))
         ys.append(float(v))
