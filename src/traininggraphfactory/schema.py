@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import heapq
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -1368,20 +1369,27 @@ class JobDag:
 
     def topo_order(self) -> tuple[str, ...]:
         """Kahn 算法。**入度为 0 时按节点 id 排序**取下一个 —— 否则输出会依赖
-        `set` 的迭代顺序，而「构建决定论」是这张图的验收标准之一。"""
+        `set` 的迭代顺序，而「构建决定论」是这张图的验收标准之一。
+
+        邻接表一次建好（原来每弹一个节点都要扫一遍全部边），就绪集用最小堆
+        （原来每轮 `sort` + `pop(0)`，节点一多就是 O(V²)）。两者与「排序后
+        取最小」的规则逐项等价，输出序列逐位不变。
+        """
         indeg = {n.id: 0 for n in self.nodes}
+        children: dict[str, list[str]] = {}
         for a, b in self.edges:
             indeg[b] = indeg.get(b, 0) + 1
-        ready = sorted(k for k, v in indeg.items() if v == 0)
+            children.setdefault(a, []).append(b)
+        ready = [k for k, v in indeg.items() if v == 0]
+        heapq.heapify(ready)
         out: list[str] = []
         while ready:
-            cur = ready.pop(0)
+            cur = heapq.heappop(ready)
             out.append(cur)
-            for c in sorted(self.children(cur)):
+            for c in children.get(cur, ()):
                 indeg[c] -= 1
                 if indeg[c] == 0:
-                    ready.append(c)
-            ready.sort()
+                    heapq.heappush(ready, c)
         if len(out) != len(self.nodes):
             raise ValueError("Job DAG 里有环 —— 它不是 DAG。")
         return tuple(out)
