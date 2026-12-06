@@ -105,7 +105,16 @@ def _unstratified_count(result: Any) -> int | None:
         from .detect import detect
 
         c = deep_merge(result.cfg, {"detect": {"stratify_by_step_type": False, "stratum_fallback": "all"}})
-        return len(detect(result.alignment.step_table, c).anomalies)
+        # 不分层的基线就是分层表里 `all` 那一档 —— 同一个 `fit_baseline`，
+        # 与 `min_stratum_size` 无关。流水线（或 `anomalies.json` 重建）里
+        # 已经有这份拟合结果，覆盖齐全时直接拿来用，省掉十次 Theil–Sen；
+        # 覆盖不齐才退回现拟合，判定口径不变。
+        det = result.detect_result
+        flat = {(sig, kind): b for (sig, kind), b in det.baselines.items() if kind == "all"}
+        covered = {sig for sig, _kind in flat}
+        if not det.monitored or not {str(s) for s in det.monitored} <= covered:
+            flat = None
+        return len(detect(result.alignment.step_table, c, baselines=flat).anomalies)
     except Exception:  # pragma: no cover - 只用于报告，失败就如实记 None
         return None
 
