@@ -90,9 +90,9 @@ def _aligned_index() -> dict[tuple[str, str], tuple[tuple[str, str], ...]]:
 
 _ALIGNED_BY_EVENT = _aligned_index()
 
-# 同一张索引再按来源拆一层：`来源 → {事件类型: 信号表}`。逐事件热路径上
-# 原来每条事件都要现拼一个 `(source, kind)` 元组去查表；拆层之后是先按
-# 来源取子表（四个来源），再按 kind 取，省掉元组分配与哈希。
+# 同一张索引再按来源拆一层：`来源 → {事件类型: 信号表}`。建表时事件本来
+# 就按来源分组处理，来源内只剩一次字符串键查找，不必每条事件拼
+# `(source, kind)` 元组。
 _ALIGNED_BY_SOURCE: dict[str, dict[str, tuple[tuple[str, str], ...]]] = {}
 for _key, _sigs in _ALIGNED_BY_EVENT.items():
     _ALIGNED_BY_SOURCE.setdefault(_key[0], {})[_key[1]] = _sigs
@@ -351,10 +351,10 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
     reports: list[AlignmentReport] = []
     candidates: list[tuple[str, tuple[AlignmentModel, ...]]] = []
     chosen: dict[str, str] = {}
-    # 每种假设下逐事件算出的步号。胜出的那种直接交给建表用 —— 建表时再判
-    # 一遍是纯粹的重复计算（同样的 a、b、starts、bounds，结果必然相同）。
-    # 键是 (来源, 假设名)，值只收「判出了步」的事件（id → 步号）。
-    assigned_by_model: dict[tuple[str, str], dict[int, int]] = {}
+    # 胜出假设下每个来源的逐事件步号（与 `pending_by_source[sid]` **位置对齐**，
+    # 判不出步记 None）。直接交给建表，建表时与同一来源的事件列表并排走 ——
+    # 既不用重判一遍，也不必为每条事件建 `id(event) → 步` 的字典。
+    winner_steps: dict[str, list[int | None]] = {}
 
     # 步归属是逐事件的热路径（每次对齐要判上千次，而且每种假设都要判一遍）。
     # `assign_step` 的逻辑本身只有一个二分 + 两个区间检查，函数调用开销与
@@ -464,11 +464,8 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
             )
 
         chosen[sid] = win.model
-        # 胜出的假设才需要 `id(event) → 步` 的映射，落选的那些归属结果
-        # 只用于打分，不必为每条事件建一个键。
-        assigned_by_model[(sid, win.model)] = {
-            id(e): st for e, st in zip(mine, assigned_lists[win.model]) if st is not None
-        }
+        # 只把胜出假设的逐事件步号列表交给建表；落选那些只用于打分。
+        winner_steps[sid] = assigned_lists[win.model]
         candidates.append((sid, tuple(models)))
         reports.append(
             AlignmentReport(
@@ -485,11 +482,9 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
             )
         )
 
-    # 参考源没有「待归属事件」（`pending` 已经排除它），不需要映射。
-    winner_steps = {
-        sid: assigned_by_model[(sid, name)] for sid, name in chosen.items() if sid != _REFERENCE_SOURCE
-    }
-    table, n_assigned = _build_step_table(step_ids, bounds, winner_steps, pending, lr_by_step)
+    # 参考源没有「待归属事件」（`pending` 已经排除它），所以 `winner_steps`
+    # 里本来就没有它。
+    table, n_assigned = _build_step_table(step_ids, bounds, pending_by_source, winner_steps, lr_by_step)
     return AlignmentResult(
         reports=tuple(reports),
         candidates=tuple(candidates),
@@ -504,57 +499,63 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
 def _build_step_table(
     step_ids: Sequence[int],
     bounds: Sequence[tuple[int, float, float]],
-    steps_by_source: Mapping[str, Mapping[int, int]],
-    pending: Iterable[Event],
+    pending_by_source: Mapping[str, Sequence[Event]],
+    steps_by_source: Mapping[str, Sequence[int | None]],
     lr_by_step: Mapping[int, float],
 ) -> tuple[tuple[StepSignal, ...], int]:
     """逐步信号表：**对齐之后的公共输入**，三张图与检出都读它。
 
-    `steps_by_source` 是胜出假设下逐事件的步号（`id(event) → step`）。
-    没在表里的事件就是「判不出步」，计数上算未归属。
+    `steps_by_source` 是胜出假设下**逐事件的步号**，与 `pending_by_source`
+    里的来源列表位置对齐；`None` 表示判不出步，计数上算未归属。
     """
     by_step: dict[int, dict[str, list[float]]] = {s: {} for s in step_ids}
     contrib: dict[int, dict[str, int]] = {s: {} for s in step_ids}
-    aligned_by_source = _ALIGNED_BY_SOURCE
     n_assigned = 0
 
-    for e in pending:
-        src = e.source
-        st = steps_by_source[src].get(id(e))
-        if st is None:
+    # 按来源分组走：两条来源表**位置对齐**，直接 `zip` 并排推进，不必为
+    # 每条事件查 `id(event) → 步`。同一来源内的事件顺序（即 `run.events`
+    # 的时间顺序）原样保留；不同来源贡献的是互不相同的信号（见
+    # `ALIGNED_SIGNALS`），所以各信号的取值列表与逐事件全局扫描时逐位相同。
+    for src, evs in pending_by_source.items():
+        steps_i = steps_by_source.get(src)
+        if steps_i is None:
             continue
-        n_assigned += 1
-        signals = aligned_by_source.get(src, _EMPTY_SIGNALS).get(e.kind)
-        if not signals:
-            continue
-        step_vals = by_step[st]
-        payload_get = e.payload.get
-        n_vals = 0
-        for key, sig in signals:
-            v = payload_get(key)
-            if v is None:
+        source_kinds = _ALIGNED_BY_SOURCE.get(src, _EMPTY_SIGNALS)
+        for e, st in zip(evs, steps_i):
+            if st is None:
                 continue
-            # 载荷绝大多数是 float，先判它、再退回 int 的子类判定 ——
-            # 判定结果与 `isinstance(v, (int, float)) and not isinstance(v, bool)` 完全一致。
-            if isinstance(v, float):
-                # NaN 要**留在表里**：它不是「没测到」，它是「测到了，值就是 nan」。
-                # 检出模块会显式判它，而不是靠容差比较 —— 拿 nan 去比大小永远是 False。
-                # `v != v` 是 NaN 的定义本身，省掉一次 `math.isnan` 调用；非 NaN
-                # 的 float 原值存下即可（`float(v)` 对 float 是恒等）。
-                x = float("nan") if v != v else v
-            elif isinstance(v, int) and not isinstance(v, bool):
-                x = float(v)
-            else:
+            n_assigned += 1
+            signals = source_kinds.get(e.kind)
+            if not signals:
                 continue
-            bucket = step_vals.get(sig)
-            if bucket is None:
-                bucket = step_vals[sig] = []
-            bucket.append(x)
-            n_vals += 1
-        if n_vals:
-            # 计数按「来源贡献了几个数值」累加，不必每个值都去查一次来源表。
-            src_counts = contrib[st]
-            src_counts[src] = src_counts.get(src, 0) + n_vals
+            step_vals = by_step[st]
+            payload_get = e.payload.get
+            n_vals = 0
+            for key, sig in signals:
+                v = payload_get(key)
+                if v is None:
+                    continue
+                # 载荷绝大多数是 float，先判它、再退回 int 的子类判定 ——
+                # 判定结果与 `isinstance(v, (int, float)) and not isinstance(v, bool)` 完全一致。
+                if isinstance(v, float):
+                    # NaN 要**留在表里**：它不是「没测到」，它是「测到了，值就是 nan」。
+                    # 检出模块会显式判它，而不是靠容差比较 —— 拿 nan 去比大小永远是 False。
+                    # `v != v` 是 NaN 的定义本身，省掉一次 `math.isnan` 调用；非 NaN
+                    # 的 float 原值存下即可（`float(v)` 对 float 是恒等）。
+                    x = float("nan") if v != v else v
+                elif isinstance(v, int) and not isinstance(v, bool):
+                    x = float(v)
+                else:
+                    continue
+                bucket = step_vals.get(sig)
+                if bucket is None:
+                    bucket = step_vals[sig] = []
+                bucket.append(x)
+                n_vals += 1
+            if n_vals:
+                # 计数按「来源贡献了几个数值」累加，不必每个值都去查一次来源表。
+                src_counts = contrib[st]
+                src_counts[src] = src_counts.get(src, 0) + n_vals
 
     table: list[StepSignal] = []
     for step, b0, b1 in bounds:
