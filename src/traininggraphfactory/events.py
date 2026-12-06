@@ -367,6 +367,19 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     t_true = 0.0
     prev_lr = base_lr
 
+    # 状态转移在步内反复发生。`go` 原来定义在步循环**内部**，每一步都重新
+    # 造一个闭包；它引用的 `state` / `t_true` / `s` 本来就因为 `nonlocal`
+    # 与自由变量而成了闭包变量，提到循环外不改变任何取值，只省掉 120 次
+    # 函数对象的构造。
+    def go(frm: str, to: str, reason: str) -> None:
+        nonlocal state
+        if (frm, to) not in STATE_EDGES:
+            raise ValueError(f"模拟器试图走一条未声明的转移：{frm} -> {to}")
+        state = to
+        # 位置传参：字段顺序即 `StateTransition` 的契约。
+        transitions.append(StateTransition(s, frm, to, t_true, reason))
+        emit("job", "state_change", t_true, s, {"frm": frm, "to": to, "reason": reason})
+
     for s in range(steps):
         eff = _effects(s, roots)
         # 与 `is_ckpt_step` / `is_eval_step` 逐字等价，就地判定：每步都要问
@@ -395,15 +408,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         compute_ms = (base_compute_ms + per_token_ms * tokens) * eff["compute_mult"]
         overhead_ms = base_overhead_ms * eff["overhead_mult"]
 
-        # ---- 状态转移（在一步之内发生）
-        def go(frm: str, to: str, reason: str) -> None:
-            nonlocal state
-            if (frm, to) not in STATE_EDGES:
-                raise ValueError(f"模拟器试图走一条未声明的转移：{frm} -> {to}")
-            state = to
-            transitions.append(StateTransition(step=s, frm=frm, to=to, t_local=t_true, reason=reason))
-            emit("job", "state_change", t_true, s, {"frm": frm, "to": to, "reason": reason})
-
+        # ---- 状态转移（在一步之内发生；`go` 见步循环之前）
         if s == 0:
             go("INIT", "PREPARING", "run_begin")
         elif s == 1:
@@ -565,9 +570,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     #      （`FAILED -> DONE` 这条边**没有声明**，所以这里不能硬补一条）。
     if state == "TRAINING":
         state = "DONE"
-        transitions.append(
-            StateTransition(step=steps - 1, frm="TRAINING", to="DONE", t_local=t_true, reason="run_complete")
-        )
+        transitions.append(StateTransition(steps - 1, "TRAINING", "DONE", t_true, "run_complete"))
         emit("job", "state_change", t_true, steps - 1, {"frm": "TRAINING", "to": "DONE", "reason": "run_complete"})
 
     # ---- 事件：metric / resource 采样（按各自时钟的固定频率）
