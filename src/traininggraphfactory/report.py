@@ -363,7 +363,9 @@ def render_report(result: Any, *, rows: Sequence[Mapping[str, Any]] | None = Non
         )
     )
     L.append("")
-    roots = job.topo_order()[:2] if len(job.topo_order()) >= 2 else job.topo_order()
+    # 拓扑序是整图一遍遍历，算一次就够；原来这个表达式里最多算三次。
+    topo = job.topo_order()
+    roots = topo[:2] if len(topo) >= 2 else topo
     L.append(f"拓扑序前两个节点：`{roots[0]}` → `{roots[1]}`（**入度为 0 时按节点 id 排序取下一个**，")
     L.append("否则 `topo_order` 会依赖 `set` 的迭代顺序，两次运行给出不同的序）。")
     L.append("")
