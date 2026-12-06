@@ -1342,13 +1342,29 @@ class JobDag:
     def children(self, node_id: str) -> tuple[str, ...]:
         return tuple(b for a, b in self.edges if a == node_id)
 
+    def _adjacency(self, *, reverse: bool) -> dict[str, list[str]]:
+        """边表一次翻成邻接表。`reverse=True` 得到「父 → 子」的镜像（父表）。
+
+        `deps` / `children` 每次调用都要扫一遍全部边；闭包查询逐节点调用它们，
+        边一多就是 O(V·E)。邻接表里的顺序就是边表顺序，遍历顺序不变。
+        """
+        out: dict[str, list[str]] = {}
+        if reverse:
+            for a, b in self.edges:
+                out.setdefault(b, []).append(a)
+        else:
+            for a, b in self.edges:
+                out.setdefault(a, []).append(b)
+        return out
+
     def ancestors(self, node_id: str) -> tuple[str, ...]:
         """传递闭包，**按拓扑序**返回（确定性）。"""
+        parents = self._adjacency(reverse=True)
         seen: set[str] = set()
         stack = [node_id]
         while stack:
             cur = stack.pop()
-            for d in self.deps(cur):
+            for d in parents.get(cur, ()):
                 if d not in seen:
                     seen.add(d)
                     stack.append(d)
@@ -1358,9 +1374,10 @@ class JobDag:
     def descendants(self, node_id: str) -> tuple[str, ...]:
         seen: set[str] = set()
         stack = [node_id]
+        children = self._adjacency(reverse=False)
         while stack:
             cur = stack.pop()
-            for c in self.children(cur):
+            for c in children.get(cur, ()):
                 if c not in seen:
                     seen.add(c)
                     stack.append(c)
