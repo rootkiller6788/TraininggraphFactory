@@ -276,10 +276,16 @@ def build_lineage(
     lin.add_node(RUN_NODE_ID, "run", f"Training Run（{n_steps} 步）", n_steps=n_steps)
 
     # 事件流：每个来源一个节点，边标出该来源产出了多少个事件。
+    # 来源清单只有一个用途 —— 数每个来源有多少条事件。原来对每个来源各调
+    # 一次 `events_of`（每次都建一份事件元组、扫全表），四路就是四遍；
+    # 现在一趟数完。
     lin.add_node(EVENTS_NODE_ID, "stream", f"Event Stream（{len(run.events)} 个事件）")
+    counts: dict[str, int] = {s: 0 for s in sources}
+    for e in run.events:
+        if e.source in counts:
+            counts[e.source] += 1
     for s in sources:
-        evs = run.events_of(s)
-        lin.add_node(source_node(s), "source", f"source:{s}（{len(evs)} 个事件）", n=len(evs))
+        lin.add_node(source_node(s), "source", f"source:{s}（{counts[s]} 个事件）", n=counts[s])
         lin.add_edge(EVENTS_NODE_ID, source_node(s), "分路")
 
     lin.add_node(ALIGN_NODE_ID, "stage", "align（四路 → 逐步信号表）")
