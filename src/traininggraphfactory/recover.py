@@ -27,7 +27,7 @@
 from __future__ import annotations
 
 import bisect
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from .config import causal_model_of, signatures_of
 from .detect import DetectResult
@@ -68,13 +68,13 @@ class EvidenceIndex:
     **只吃事件流与检出结果。** 真值、`root_causes`、注入幅度一概不进这里 ——
     这是「复原器不能抄答案」的执行点。
 
-    注意 `steps_by_event`：`io` 源不带 step 号，所以连「从哪个 checkpoint 恢复」
+    注意 `steps_of`：`io` 源不带 step 号，所以连「从哪个 checkpoint 恢复」
     这一条证据都必须先做时钟对齐才能落到某一步上。对齐错了，第五问就答错。
     """
 
     __slots__ = ("_steps", "ckpt_at_step")
 
-    def __init__(self, run: Any, det: DetectResult, steps_by_event: Mapping[str, int]) -> None:
+    def __init__(self, det: DetectResult, steps_of: Iterable[tuple[Any, int]]) -> None:
         steps: dict[str, set[int]] = {lab: set() for lab in EVIDENCE_SIGNAL}
         steps["config_change"] = set()
         steps["state_failed"] = set()
@@ -92,11 +92,8 @@ class EvidenceIndex:
                     continue
                 steps[lab].add(a.step_lo)
 
-        # 事件类证据：来自 job / io 事件
-        for e in run.events:
-            st = steps_by_event.get(e.id)
-            if st is None:
-                continue
+        # 事件类证据：来自 job / io 事件（`steps_of` 已滤掉「判不出步」的那些）。
+        for e, st in steps_of:
             if e.kind == "config_change" and e.source == "job":
                 steps["config_change"].add(st)
             elif e.kind == "state_change" and str(e.payload.get("to")) == "FAILED":
@@ -202,15 +199,18 @@ def group_key(a: Attribution) -> str:
     return f"{a.root_cause_kind}@{a.when_step}"
 
 
-def resolve_steps(run: Any, al: Any | None) -> dict[str, int]:
-    """`事件 id → 步`。
+def _resolved_steps(run: Any, al: Any | None) -> Iterator[tuple[Any, int]]:
+    """逐个产出 `(事件, 它所属的步)`；判不出步的事件**不产出**。
 
     带 step 号的事件直接用；其余（本项目里整个 `io` 源）按各自来源的**选中模型**
     反解回参考时钟，再用真实步边界查表。对齐结果缺失时，这些事件就没有步 ——
     不是猜一个 0，而是**不出现**。
     """
     if al is None:
-        return {e.id: e.step for e in run.events if e.step is not None}
+        for e in run.events:
+            if e.step is not None:
+                yield e, e.step
+        return
     bounds = al.step_boundaries
     starts = [b[1] for b in bounds]
     # 每个来源的胜出模型只查一次：`al.model` 要在候选表里线性找两级，
@@ -223,10 +223,9 @@ def resolve_steps(run: Any, al: Any | None) -> dict[str, int]:
     # `assign_step` 只是一次二分加两个区间检查，这里是逐事件的热循环，
     # 就地展开（判定与返回值逐位不变）。
     bisect_right = bisect.bisect_right
-    out: dict[str, int] = {}
     for e in run.events:
         if e.step is not None:
-            out[e.id] = e.step
+            yield e, e.step
             continue
         m = models.get(e.source)
         if m is None:
@@ -238,8 +237,12 @@ def resolve_steps(run: Any, al: Any | None) -> dict[str, int]:
         st, b0, b1 = bounds[i]
         if t_ref < b0 or t_ref >= b1:
             continue
-        out[e.id] = st
-    return out
+        yield e, st
+
+
+def resolve_steps(run: Any, al: Any | None) -> dict[str, int]:
+    """`事件 id → 步`（`_resolved_steps` 的字典视图，保留给外部调用）。"""
+    return {e.id: st for e, st in _resolved_steps(run, al)}
 
 
 # --------------------------------------------------------------------------- #
@@ -262,7 +265,8 @@ def recover(
 
     model = causal_model_of(cfg)
     sigs = signatures_of(cfg)
-    ev = EvidenceIndex(run, det, resolve_steps(run, al))
+    # 步归属与证据索引走**同一趟**事件遍历：不再先建 `id → 步` 字典再查一遍。
+    ev = EvidenceIndex(det, _resolved_steps(run, al))
 
     cfg_timeline, ckpt_timeline = _timelines(run)
 
