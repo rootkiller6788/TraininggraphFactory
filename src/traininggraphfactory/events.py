@@ -583,13 +583,18 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     for spec in source_specs:
         if spec.sample_hz is None:
             continue
-        rng = rngs[spec.id]
+        # 来源的时钟参数与 kind 在整条采样流里是常量：先取出来，循环里
+        # 不再逐点查 `spec` 的属性（每条采样点几百个）。
+        sid = spec.id
+        off = spec.clock_offset_s
+        den = 1.0 + spec.drift_s_per_s
+        is_metric = spec.kind == "metric"
         period = 1.0 / float(spec.sample_hz)
-        n = int((t_true + spec.clock_offset_s) / period) + 1
+        n = int((t_true + off) / period) + 1
         for k in range(n):
             t_local = k * period
             # 反解出真时间：t_local = t_true + off + drift·t_true
-            t_sample = (t_local - spec.clock_offset_s) / (1.0 + spec.drift_s_per_s)
+            t_sample = (t_local - off) / den
             if t_sample < 0.0 or t_sample > t_true:
                 continue
             i = bisect_right(trace_starts, t_sample) - 1
@@ -599,7 +604,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
             # 最后一步之后的时间仍归最后一步；第一步之前没有归属。
             if not (t_sample < tr.t_true_end or i == n_traces - 1):
                 continue
-            if spec.kind == "metric":
+            if is_metric:
                 payload = {
                     "loss": tr.loss,
                     "grad_norm": tr.grad_norm,
@@ -607,10 +612,10 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
                     "tag": "train",
                     "nan": tr.nan,
                 }
-                emit(spec.id, "sample", t_sample, None, payload)
+                emit(sid, "sample", t_sample, None, payload)
                 if tr.is_eval and tr.eval_loss is not None:
                     emit(
-                        spec.id,
+                        sid,
                         "sample",
                         t_sample,
                         None,
@@ -618,7 +623,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
                     )
             else:
                 emit(
-                    spec.id,
+                    sid,
                     "sample",
                     t_sample,
                     None,
@@ -634,15 +639,17 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
                 )
 
     # ---- 事件：同步信标（四个 sink 各记一条，用自己的本地时钟）
+    # 每个来源每个信标要抽两次；来源与它的随机流先配好，省掉两次字典取。
+    spec_rngs = [(spec, rngs[spec.id]) for spec in source_specs]
     beacons: list[tuple[int, int]] = []
     b_idx = 0
     for s in range(0, steps, beacon_every):
         tr = traces[s]
         beacons.append((b_idx, s))
-        for spec in source_specs:
-            if drop_prob > 0.0 and rngs[spec.id].bernoulli(drop_prob):
+        for spec, rng in spec_rngs:
+            if drop_prob > 0.0 and rng.bernoulli(drop_prob):
                 continue
-            jitter = rngs[spec.id].uniform(-beacon_jitter, beacon_jitter)
+            jitter = rng.uniform(-beacon_jitter, beacon_jitter)
             t_true_b = tr.t_true_begin
             t_local = t_true_b + spec.clock_offset_s + spec.drift_s_per_s * t_true_b + jitter
             ev_seq += 1
