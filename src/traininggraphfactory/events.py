@@ -33,7 +33,7 @@ import math
 from operator import attrgetter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from .config import causal_model_of, root_causes_of, sources_of
 from .rng import Rng, derive_seed
@@ -167,8 +167,14 @@ _NEUTRAL_EFFECTS["active"] = ()
 _NEUTRAL_EFFECTS["peak_label"] = {}
 
 
-def _effects(step: int, roots: tuple[Mapping[str, Any], ...]) -> dict[str, Any]:
+def _effects(
+    step: int,
+    plan: Sequence[tuple[Mapping[str, Any], int, int]],
+) -> dict[str, Any]:
     """第 `step` 步上，所有活跃根因叠出来的乘数。
+
+    `plan` 是 `(根因, 起始步, 结束步)`。窗口在步循环外拆好 —— 原来每步
+    对每个根因都要做两次 `int()` 与两次键查找，只为判一次「是否在场」。
 
     **`grad_mult` / `loss_mult` 是带时间形状的**，不是一个常数：学习率炸了之后
     梯度先炸、loss 后炸，这个**先后**正是因果链能被还原的原因。如果两者同时炸，
@@ -176,10 +182,8 @@ def _effects(step: int, roots: tuple[Mapping[str, Any], ...]) -> dict[str, Any]:
     """
     out: dict[str, Any] | None = None
 
-    for r in roots:
-        at = int(r["at_step"])
-        dur = int(r["duration_steps"])
-        if not (at <= step < at + dur):
+    for r, at, end in plan:
+        if not (at <= step < end):
             continue
         if out is None:
             out = {k: 1.0 for k in _EFFECT_KEYS}
@@ -271,9 +275,14 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     seed = int(cfg["seed"])
 
     roots = root_causes_of(cfg)
+    # 根因窗口在步循环外拆一次：`(根因, 起始步, 结束步)`。每步的活跃判定
+    # 退化成两个预拆整数之间的一次比较。
+    effect_plan = [
+        (r, int(r["at_step"]), int(r["at_step"]) + int(r["duration_steps"])) for r in roots
+    ]
     # 恢复步 = nan_grad 注入后的下一步。折成集合，步循环里只做一次成员判断，
     # 不必每步都把根因列表走一遍。
-    recover_steps = {int(r["at_step"]) + 1 for r in roots if str(r["kind"]) == "nan_grad"}
+    recover_steps = {at + 1 for r, at, _end in effect_plan if str(r["kind"]) == "nan_grad"}
     model = causal_model_of(cfg)
     source_specs = tuple(SourceSpec.from_dict(s) for s in sources_of(cfg))
     # 事件流里每写一条事件都要查一次来源。`emit` 会被调用上千次，
@@ -381,7 +390,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         emit("job", "state_change", t_true, s, {"frm": frm, "to": to, "reason": reason})
 
     for s in range(steps):
-        eff = _effects(s, roots)
+        eff = _effects(s, effect_plan)
         # 与 `is_ckpt_step` / `is_eval_step` 逐字等价，就地判定：每步都要问
         # 两次，函数调用开销与一次取模同量级，而这两个函数在别处还要用。
         is_ckpt = s > 0 and s % ckpt_every == 0
