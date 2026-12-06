@@ -509,7 +509,9 @@ def _build_step_table(
     里的来源列表位置对齐；`None` 表示判不出步，计数上算未归属。
     """
     by_step: dict[int, dict[str, list[float]]] = {s: {} for s in step_ids}
-    contrib: dict[int, dict[str, int]] = {s: {} for s in step_ids}
+    # 每一步有哪几个来源留下过数值 —— `n_sources` 只要集合大小。原先逐来源
+    # 累计贡献个数（`assigned_from`），但那份明细没有任何产物在写，白算。
+    step_sources: dict[int, set[str]] = {s: set() for s in step_ids}
     n_assigned = 0
 
     # 按来源分组走：两条来源表**位置对齐**，直接 `zip` 并排推进，不必为
@@ -553,9 +555,7 @@ def _build_step_table(
                 bucket.append(x)
                 n_vals += 1
             if n_vals:
-                # 计数按「来源贡献了几个数值」累加，不必每个值都去查一次来源表。
-                src_counts = contrib[st]
-                src_counts[src] = src_counts.get(src, 0) + n_vals
+                step_sources[st].add(src)
 
     table: list[StepSignal] = []
     for step, b0, b1 in bounds:
@@ -582,14 +582,5 @@ def _build_step_table(
         st_s = values.get("step_time_s")
         values["throughput"] = (tokens / st_s) if (tokens is not None and st_s) else None
         # 位置传参：每步一条，字段顺序就是 `StepSignal` 的契约。
-        table.append(
-            StepSignal(
-                step,
-                b0,
-                values,
-                n_samples,
-                len(contrib[step]),
-                dict(sorted(contrib[step].items())),
-            )
-        )
+        table.append(StepSignal(step, b0, values, n_samples, len(step_sources[step])))
     return tuple(table), n_assigned
