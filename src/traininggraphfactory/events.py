@@ -599,6 +599,10 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     trace_starts = [tr.t_true_begin for tr in traces]
     n_traces = len(traces)
     bisect_right = bisect.bisect_right
+    # 采样事件每条都要落盘。这里把 `emit` 里「查时钟 → 换本地时间 → 拼 id →
+    # 造事件」四步就地展开：时钟参数与来源 id 在这个循环里是常量，几万次
+    # 函数调用与字典查找全省掉（算式与 `emit` 内部逐字相同）。
+    events_append = events.append
     for spec in source_specs:
         if spec.sample_hz is None:
             continue
@@ -606,7 +610,8 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         # 不再逐点查 `spec` 的属性（每条采样点几百个）。
         sid = spec.id
         off = spec.clock_offset_s
-        den = 1.0 + spec.drift_s_per_s
+        drift = spec.drift_s_per_s
+        den = 1.0 + drift
         is_metric = spec.kind == "metric"
         period = 1.0 / float(spec.sample_hz)
         n = int((t_true + off) / period) + 1
@@ -633,6 +638,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
             # 最后一步之后的时间仍归最后一步；第一步之前没有归属。
             if not (t_sample < tr.t_true_end or i == n_traces - 1):
                 continue
+            t_local_ev = t_sample + off + drift * t_sample
             if is_metric:
                 payload = {
                     "loss": tr.loss,
@@ -641,30 +647,39 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
                     "tag": "train",
                     "nan": tr.nan,
                 }
-                emit(sid, "sample", t_sample, None, payload)
+                ev_seq += 1
+                events_append(Event("e" + str(ev_seq).zfill(6), sid, "sample", t_local_ev, None, payload))
                 if tr.is_eval and tr.eval_loss is not None:
-                    emit(
-                        sid,
-                        "sample",
-                        t_sample,
-                        None,
-                        {"eval_loss": tr.eval_loss, "tag": "eval", "eval_id": tr.eval_id},
+                    ev_seq += 1
+                    events_append(
+                        Event(
+                            "e" + str(ev_seq).zfill(6),
+                            sid,
+                            "sample",
+                            t_local_ev,
+                            None,
+                            {"eval_loss": tr.eval_loss, "tag": "eval", "eval_id": tr.eval_id},
+                        )
                     )
             else:
-                emit(
-                    sid,
-                    "sample",
-                    t_sample,
-                    None,
-                    {
-                        "gpu0_util": tr.gpu0_util,
-                        "gpu1_util": tr.gpu1_util,
-                        "cpu_util": tr.cpu_util,
-                        "ram_bytes": tr.ram_bytes,
-                        "vram_bytes": tr.vram_bytes,
-                        "disk_mbps": tr.disk_mbps,
-                        "net_mbps": tr.net_mbps,
-                    },
+                ev_seq += 1
+                events_append(
+                    Event(
+                        "e" + str(ev_seq).zfill(6),
+                        sid,
+                        "sample",
+                        t_local_ev,
+                        None,
+                        {
+                            "gpu0_util": tr.gpu0_util,
+                            "gpu1_util": tr.gpu1_util,
+                            "cpu_util": tr.cpu_util,
+                            "ram_bytes": tr.ram_bytes,
+                            "vram_bytes": tr.vram_bytes,
+                            "disk_mbps": tr.disk_mbps,
+                            "net_mbps": tr.net_mbps,
+                        },
+                    )
                 )
 
     # ---- 事件：同步信标（四个 sink 各记一条，用自己的本地时钟）
