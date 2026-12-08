@@ -769,7 +769,9 @@ class AlignmentResult:
 # 三张图里「不是 DAG 节点」的那部分
 # --------------------------------------------------------------------------- #
 
-@dataclass(frozen=True)
+# 状态转移在一次模拟里要造近两千条，全是内部构造、只读使用；同样走
+# 普通 slots 构造而不是 frozen 的逐字段 `object.__setattr__`。
+@dataclass(slots=True)
 class StateTransition:
     step: int
     frm: str
