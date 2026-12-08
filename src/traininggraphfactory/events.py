@@ -342,6 +342,12 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     metric_rng = rngs["metric"]
     io_rng = rngs["io"]
     resource_rng = rngs["resource"]
+    # 步循环里要抽上万次正态量（一批数据的长度就占十六条）。把 `normal`
+    # 先绑成局部方法：每次少一次属性查找，抽样序列与缓存语义不变。
+    job_normal = job_rng.normal
+    metric_normal = metric_rng.normal
+    io_normal = io_rng.normal
+    resource_normal = resource_rng.normal
 
     traces: list[StepTrace] = []
     events: list[Event] = []
@@ -403,15 +409,15 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         # 每个来源的采样抖动：按 (来源, 步) 派生，于是加一个根因不会改变抖动。
         # metric / resource 的抖动在本步用不上，但**必须照抽**：少抽一次，
         # 这两条流后面每次采样都会整体错位。
-        jit_job = job_rng.normal(0.0, 0.004)
-        _ = metric_rng.normal(0.0, 0.004)
-        _ = resource_rng.normal(0.0, 0.004)
-        jit_io = io_rng.normal(0.0, 0.004)
+        jit_job = job_normal(0.0, 0.004)
+        _ = metric_normal(0.0, 0.004)
+        _ = resource_normal(0.0, 0.004)
+        jit_io = io_normal(0.0, 0.004)
 
         # ---- 一批数据的长度（数据层的输入）
         lens = []
         for i in range(batch):
-            z = job_rng.normal(0.0, 1.0)
+            z = job_normal(0.0, 1.0)
             ln = seq_len * (1.0 + cv * z)
             lens.append(max(4, int(round(ln))))
         tokens = int(round(sum(lens) * eff["token_mult"]))
@@ -466,10 +472,10 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
 
         # ---- 信号值
         loss_trend = loss0 * (loss_decay ** s)
-        loss = loss_trend * eff["loss_mult"] * (1.0 + loss_noise * metric_rng.normal(0.0, 1.0))
+        loss = loss_trend * eff["loss_mult"] * (1.0 + loss_noise * metric_normal(0.0, 1.0))
         grad_norm = (
             grad_base
-            * math.exp(grad_sigma * metric_rng.normal(0.0, 1.0))
+            * math.exp(grad_sigma * metric_normal(0.0, 1.0))
             * eff["grad_mult"]
         )
         lr = base_lr * eff["lr_mult"]
@@ -478,8 +484,8 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
 
         gpu0_util = 100.0 * compute_ms / step_time_ms
         gpu1_util = min(100.0, gpu0_util * 0.92 + 2.0)
-        cpu_util = min(99.0, 34.0 * eff["overhead_mult"] ** 0.6 + 1.5 * resource_rng.normal(0.0, 1.0))
-        ram_bytes = (16.0e9 + tokens * 9000.0) * (1.0 + 0.004 * resource_rng.normal(0.0, 1.0))
+        cpu_util = min(99.0, 34.0 * eff["overhead_mult"] ** 0.6 + 1.5 * resource_normal(0.0, 1.0))
+        ram_bytes = (16.0e9 + tokens * 9000.0) * (1.0 + 0.004 * resource_normal(0.0, 1.0))
         vram_bytes = (
             params_m * 1e6 * bytes_per_param * (1.0 + vram_opt_mult)
         ) * eff["vram_mult"] + tokens * bytes_per_activation
@@ -489,11 +495,11 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
             disk_mbps = 60.0 * eff["disk_mult"]
         else:
             disk_mbps = 8.0 * eff["disk_mult"]
-        net_mbps = net_mbps_base * (1.0 + 0.03 * resource_rng.normal(0.0, 1.0))
+        net_mbps = net_mbps_base * (1.0 + 0.03 * resource_normal(0.0, 1.0))
         eval_loss = None
         if is_eval:
             eval_loss = (
-                loss_trend * 0.92 * eff["eval_mult"] * (1.0 + 0.02 * metric_rng.normal(0.0, 1.0))
+                loss_trend * 0.92 * eff["eval_mult"] * (1.0 + 0.02 * metric_normal(0.0, 1.0))
             )
 
         # 位置传参（字段顺序即类型契约）：每步一条，关键字的字段名匹配
