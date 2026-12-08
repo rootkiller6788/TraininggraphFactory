@@ -80,6 +80,10 @@ STATE_EDGES: tuple[tuple[str, str], ...] = (
     ("TRAINING", "DONE"),
 )
 
+# `go` 在一步里要判好几次转移是否已声明；`STATE_EDGES` 是元组，成员判断
+# 是逐项线性比较。同一组边再放一份 frozenset，判定退化为一次哈希查找。
+_STATE_EDGE_SET = frozenset(STATE_EDGES)
+
 
 def is_ckpt_step(step: int, ckpt_every: int) -> bool:
     return step > 0 and step % ckpt_every == 0
@@ -382,7 +386,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     # 函数对象的构造。
     def go(frm: str, to: str, reason: str) -> None:
         nonlocal state
-        if (frm, to) not in STATE_EDGES:
+        if (frm, to) not in _STATE_EDGE_SET:
             raise ValueError(f"模拟器试图走一条未声明的转移：{frm} -> {to}")
         state = to
         # 位置传参：字段顺序即 `StateTransition` 的契约。
