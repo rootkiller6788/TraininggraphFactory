@@ -537,7 +537,8 @@ class StepTrace:
 # --------------------------------------------------------------------------- #
 
 
-@dataclass(frozen=True, slots=True)
+# 同样：逐步信号每步造一条、内部只读使用，构造走普通 slots 赋值。
+@dataclass(slots=True)
 class StepSignal:
     """**对齐之后**的逐步信号。这是三张图与检出的公共输入。
 
