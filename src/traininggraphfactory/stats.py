@@ -94,8 +94,17 @@ def theil_sen(xs: Sequence[float], ys: Sequence[float]) -> tuple[float, float]:
         for j in range(i + 1, n)
         if (dx := xs[j] - xs[i]) != 0.0
     ]
-    b = median(slopes) if slopes else 0.0
-    a = median([y - b * x for x, y in zip(xs, ys)])
+    # 中位数就地排序：`median()` 会先 `sorted()` 拷贝一份，而这两个列表
+    # 用完就丢（斜率有几千个，拷贝不便宜）。取值规则与 `median` 完全一致。
+    b = 0.0
+    if slopes:
+        slopes.sort()
+        k = len(slopes) // 2
+        b = slopes[k] if len(slopes) % 2 else 0.5 * (slopes[k - 1] + slopes[k])
+    residuals = [y - b * x for x, y in zip(xs, ys)]
+    residuals.sort()
+    k = len(residuals) // 2
+    a = residuals[k] if len(residuals) % 2 else 0.5 * (residuals[k - 1] + residuals[k])
     return b, a
 
 
