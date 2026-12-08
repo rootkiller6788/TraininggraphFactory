@@ -299,9 +299,18 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
     sync_by_source: dict[str, list[Event]] = {}
     pending: list[Event] = []
     pending_by_source: dict[str, list[Event]] = {}
+    # 每个来源的事件是否按本地时间单调（`run.events` 本来就是按时间排的）。
+    # 单调时，模型循环可以把「二分找步」换成一次向前移动的指针。
+    # 顺带：用 get-or-create 代替 `setdefault(src, [])` —— 后者每次调用都会
+    # 先造一个空列表，命中已有来源时白扔。
+    ordered_by_source: dict[str, bool] = {}
     for e in run.events:
         if e.kind == "sync":
-            sync_by_source.setdefault(e.source, []).append(e)
+            sync_list = sync_by_source.get(e.source)
+            if sync_list is None:
+                sync_by_source[e.source] = [e]
+            else:
+                sync_list.append(e)
             continue
         if e.source == _REFERENCE_SOURCE:
             if e.step is not None:
@@ -314,12 +323,20 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
                     end[e.step] = e.t_local
             continue
         pending.append(e)
-        pending_by_source.setdefault(e.source, []).append(e)
+        src_events = pending_by_source.get(e.source)
+        if src_events is None:
+            pending_by_source[e.source] = [e]
+            ordered_by_source[e.source] = True
+        else:
+            if e.t_local < src_events[-1].t_local:
+                ordered_by_source[e.source] = False
+            src_events.append(e)
 
     bounds = _bounds_from(begin, end)
     if not bounds:
         raise AlignmentError("`job` 没有给出任何步边界 —— 没有锚，谈不上对齐。")
     starts = [b[1] for b in bounds]
+    n_starts = len(starts)
     step_ids = [b[0] for b in bounds]
 
     # 真时钟的步边界，只用于打分
@@ -395,6 +412,7 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
         mine = pending_by_source.get(sid, [])
         # 真值步号只与事件有关，与试哪种模型无关，已按来源位置排好。
         truth_by_idx = truth_by_source.get(sid, ())
+        fast_assign = ordered_by_source.get(sid, False)
 
         models: list[AlignmentModel] = []
         assigned_lists: dict[str, list[int | None]] = {}
@@ -409,22 +427,45 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
             steps_i: list[int | None] = []
             append = steps_i.append
             # `zip` 把「事件」与「真值步」并排推进，省掉 enumerate 的计数与下标取值。
-            for e, ts in zip(mine, truth_by_idx):
-                t_ref = (e.t_local - a) / b
-                i = bisect_right(starts, t_ref) - 1
-                if i < 0:
-                    append(None)
-                    n_bad += 1
-                    continue
-                assigned, b0, b1 = bounds[i]
-                if t_ref < b0 or t_ref >= b1:
-                    append(None)
-                    n_bad += 1
-                    continue
-                n_ok += 1
-                append(assigned)
-                if ts is not None and ts != assigned:
-                    n_wrong += 1
+            if fast_assign and b > 0.0:
+                # 事件按本地时间单调、b > 0 ⇒ 反解到参考时钟也单调：用一个
+                # 向前移动的指针代替每次二分。结果与 `bisect_right(starts, t_ref) - 1`
+                # 逐位相同（只在「最后一个 ≤ t_ref 的起点」处停下来）。
+                idx = -1
+                for e, ts in zip(mine, truth_by_idx):
+                    t_ref = (e.t_local - a) / b
+                    while idx + 1 < n_starts and starts[idx + 1] <= t_ref:
+                        idx += 1
+                    if idx < 0:
+                        append(None)
+                        n_bad += 1
+                        continue
+                    assigned, b0, b1 = bounds[idx]
+                    if t_ref < b0 or t_ref >= b1:
+                        append(None)
+                        n_bad += 1
+                        continue
+                    n_ok += 1
+                    append(assigned)
+                    if ts is not None and ts != assigned:
+                        n_wrong += 1
+            else:
+                for e, ts in zip(mine, truth_by_idx):
+                    t_ref = (e.t_local - a) / b
+                    i = bisect_right(starts, t_ref) - 1
+                    if i < 0:
+                        append(None)
+                        n_bad += 1
+                        continue
+                    assigned, b0, b1 = bounds[i]
+                    if t_ref < b0 or t_ref >= b1:
+                        append(None)
+                        n_bad += 1
+                        continue
+                    n_ok += 1
+                    append(assigned)
+                    if ts is not None and ts != assigned:
+                        n_wrong += 1
             assigned_lists[name] = steps_i
             models.append(
                 AlignmentModel(
