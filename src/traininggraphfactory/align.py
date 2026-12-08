@@ -532,6 +532,9 @@ def _build_step_table(
                 continue
             step_vals = by_step[st]
             payload_get = e.payload.get
+            # `step_vals.get` 每条事件要调好几次（资源采样一次就 7 个信号）：
+            # 绑成局部名，省掉每次取值前的属性+方法查找。
+            bucket_get = step_vals.get
             n_vals = 0
             for key, sig in signals:
                 v = payload_get(key)
@@ -549,7 +552,7 @@ def _build_step_table(
                     x = float(v)
                 else:
                     continue
-                bucket = step_vals.get(sig)
+                bucket = bucket_get(sig)
                 if bucket is None:
                     bucket = step_vals[sig] = []
                 bucket.append(x)
