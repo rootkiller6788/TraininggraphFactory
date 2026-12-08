@@ -610,13 +610,23 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         is_metric = spec.kind == "metric"
         period = 1.0 / float(spec.sample_hz)
         n = int((t_true + off) / period) + 1
+        # 采样点按 k 递增，den = 1+drift > 0 时反解出的真时间也递增：
+        # 「最后一个 ≤ t_sample 的步起点」用一个向前移动的指针即可，
+        # 与 `bisect_right(...) - 1` 逐位相同。den ≤ 0（时钟不可逆）才回退二分。
+        moving = den > 0.0
+        idx = -1
         for k in range(n):
             t_local = k * period
             # 反解出真时间：t_local = t_true + off + drift·t_true
             t_sample = (t_local - off) / den
             if t_sample < 0.0 or t_sample > t_true:
                 continue
-            i = bisect_right(trace_starts, t_sample) - 1
+            if moving:
+                while idx + 1 < n_traces and trace_starts[idx + 1] <= t_sample:
+                    idx += 1
+                i = idx
+            else:
+                i = bisect_right(trace_starts, t_sample) - 1
             if i < 0:
                 continue
             tr = traces[i]
