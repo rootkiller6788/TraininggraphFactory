@@ -385,7 +385,11 @@ class SourceSpec:
         )
 
 
-@dataclass(frozen=True, slots=True)
+# 事件是**内部构造、只读使用**的值对象，但刻意**不**用 `frozen=True`：
+# frozen dataclass 的 `__init__` 每个字段都要走 `object.__setattr__`，
+# 实测构造慢约四倍；一次模拟要造上千条事件，这笔开销全在热路径上。
+# 代码约定仍然只读 —— 没有任何地方修改已有事件的字段。
+@dataclass(slots=True)
 class Event:
     """一条事件。`t_local` 是**产生它的那个来源的本地时钟**，不是真时间。
 
