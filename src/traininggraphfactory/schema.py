@@ -432,7 +432,9 @@ class Event:
 # --------------------------------------------------------------------------- #
 
 
-@dataclass(frozen=True, slots=True)
+# 与 `Event` 同理：23 个字段的逐步轨迹在模拟里每步造一条，内部只读使用，
+# 不走 frozen 的 `object.__setattr__` 逐字段赋值。
+@dataclass(slots=True)
 class StepTrace:
     """模拟器在**真时钟**上看到的第 s 步。这是「事件流的上游」。
 
