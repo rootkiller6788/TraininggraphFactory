@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import bisect
+from functools import lru_cache
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 from .config import causal_model_of, signatures_of
@@ -55,9 +56,13 @@ __all__ = [
 ]
 
 
+@lru_cache(maxsize=None)
 def primary_labels_of(primary_signal: str) -> tuple[str, ...]:
     """主信号对应哪些证据标签。`loss` 同时对应 `loss_z` 与 `loss_nan` ——
     这正是 `nan_grad` 能被认出来的原因：它的主信号也是 loss，但读数不是"高"而是"没了"。
+
+    结果只取决于信号名，同一个信号在一次复原里要问几十次，缓存起来即可；
+    返回的元组只读。
     """
     return tuple(sorted(lab for lab, sig in EVIDENCE_SIGNAL.items() if sig == primary_signal))
 
@@ -273,15 +278,20 @@ def recover(
     all_cands: list[tuple[str, tuple[Candidate, ...]]] = []
     best: dict[str, Candidate] = {}
 
+    # 每种根因的签名与「主信号证据标签」与具体异常无关：在异常循环外备好，
+    # 循环里不再逐次查模型表、也不再扫一遍证据表。
+    kind_plans = [
+        (kind, sigs[kind], primary_labels_of(str(model[kind]["primary_signal"])))
+        for kind in ROOT_CAUSE_KINDS
+    ]
+
     for a in det.anomalies:
         # 窗口**以 episode 的起点为锚**，不是峰值。取起点是因为「证据首次出现」
         # 这个约定本身就落在起点上；用峰值当锚，一次持续 8 步的异常会因为
         # 峰值落在第 5 步而把自己的起点排除在窗口外。
         lo, hi = a.step_lo - lag, a.step_lo + lag
         cands: list[Candidate] = []
-        for kind in ROOT_CAUSE_KINDS:
-            spec = model[kind]
-            sig = sigs[kind]
+        for kind, sig, prim in kind_plans:
             steps: dict[str, int] = {}
             for lab in sig:
                 st = ev.first_in(lab, lo, hi)
@@ -290,7 +300,6 @@ def recover(
             hits = tuple(lab for lab in sig if lab in steps)
             missing = tuple(lab for lab in sig if lab not in steps)
             ratio = len(hits) / len(sig) if sig else 0.0
-            prim = primary_labels_of(str(spec["primary_signal"]))
             prim_steps = [steps[lab] for lab in prim if lab in steps]
             # 主信号证据必须**贴近这次异常的起点**。只要求「出现过」是不够的：
             # 第 60 步（ckpt+eval 混合步）的假异常能靠 ±lag 的窗口够到第 62 步的
