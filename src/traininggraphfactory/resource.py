@@ -79,12 +79,19 @@ def build_resource_graph(
     # 步循环里直接取。原来每步每资源都重新查一遍表（还要过一次兜底）。
     resolved_by_kind: dict[str, dict[str, Baseline]] = {}
     bad_z: dict[str, dict[int, float]] = {r: {} for r in RESOURCES}
+    # 每步的瓶颈 = 坏方向 z 最大的那个资源；**没超过门槛就报空**。
+    # 报一个「这一步的瓶颈是 GPU1，z = 1.4」等于报噪声 —— 不如如实说没有。
+    # 这一步的七路 z 在同一趟循环里已经算出来了，顺手选出瓶颈即可，
+    # 不必再为每一步把七个字典回头查一遍。
+    bottleneck: list[tuple[int, str]] = []
     for ss in step_table:
         kind = step_kind(ss)
         per_kind = resolved_by_kind.get(kind)
         if per_kind is None:
             per_kind = resolved_by_kind[kind] = {}
         vals = ss.values
+        best_r = ""
+        best_z = k
         for r in RESOURCES:
             sig = RESOURCE_SIGNAL[r]
             v = vals.get(sig)
@@ -94,7 +101,13 @@ def build_resource_graph(
             if b is None:
                 b = per_kind[sig] = _baseline_for(table, sig, kind)
             z = b.z(v, ss.step)
-            bad_z[r][ss.step] = z if RESOURCE_HIGH_IS_BAD[r] else -z
+            bz = z if RESOURCE_HIGH_IS_BAD[r] else -z
+            bad_z[r][ss.step] = bz
+            # 平手时按 RESOURCES 的声明顺序取 —— 决定论
+            if bz > best_z:
+                best_z = bz
+                best_r = r
+        bottleneck.append((ss.step, best_r))
 
     # 步号 → 逐步信号。不能直接拿 `peak_step` 去索引 `step_table`：那假设了步号
     # 恰好等于列表下标（当前输入下成立，但这不是这个函数的契约）。
@@ -121,22 +134,6 @@ def build_resource_graph(
                 direction="high" if RESOURCE_HIGH_IS_BAD[r] else "low",
             )
         )
-
-    # 每一步的瓶颈 = 坏方向 z 最大的那个资源；**没超过门槛就报空**。
-    # 报一个「这一步的瓶颈是 GPU1，z = 1.4」等于报噪声 —— 不如如实说没有。
-    bottleneck: list[tuple[int, str]] = []
-    for ss in step_table:
-        best_r = ""
-        best_z = k
-        for r in RESOURCES:
-            z = bad_z[r].get(ss.step)
-            if z is None:
-                continue
-            # 平手时按 RESOURCES 的声明顺序取 —— 决定论
-            if z > best_z:
-                best_z = z
-                best_r = r
-        bottleneck.append((ss.step, best_r))
 
     return ResourceGraph(
         hub=HUB,
