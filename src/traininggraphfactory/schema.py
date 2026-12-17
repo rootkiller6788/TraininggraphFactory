@@ -1046,7 +1046,7 @@ class TruthRecord:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class ProbeResult:
     """一个可判分的反事实探针。
 
@@ -1100,7 +1100,7 @@ class ProbeResult:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class AlphaCurve:
     """**α 标定曲线**：把某个原因的幅度从 0（等价于移除）线性拉到原值，
     看目标信号相对噪音尺度的偏离怎么变。
@@ -1138,7 +1138,7 @@ class AlphaCurve:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class CounterfactualCheck:
     """**反事实反向链**：把某个原因从模拟器里去掉，重跑整条流水线，
     看它的归因是否真的消失。这是「驱动真实模拟器重放」那一句的执行点。"""
@@ -1180,7 +1180,7 @@ class CounterfactualCheck:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class AlignmentAblation:
     """把对齐假设限制在一个子集后，**真的重跑整条流水线**，看还剩几条归因。
 
