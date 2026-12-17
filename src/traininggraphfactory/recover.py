@@ -56,6 +56,12 @@ __all__ = [
 ]
 
 
+# `EVIDENCE_SIGNAL` 的反向索引：信号 → 它的证据标签（标签顺序与表一致）。
+_SIGNAL_LABELS: dict[str, tuple[str, ...]] = {}
+for _label, _signal in EVIDENCE_SIGNAL.items():
+    _SIGNAL_LABELS[_signal] = (*_SIGNAL_LABELS.get(_signal, ()), _label)
+
+
 @lru_cache(maxsize=None)
 def primary_labels_of(primary_signal: str) -> tuple[str, ...]:
     """主信号对应哪些证据标签。`loss` 同时对应 `loss_z` 与 `loss_nan` ——
@@ -86,11 +92,10 @@ class EvidenceIndex:
         steps["ckpt_restore"] = set()
         ckpt_at_step: dict[int, str] = {}
 
-        # 信号类证据：来自检出（episode 的**起点**）
+        # 信号类证据：来自检出（episode 的**起点**）。按信号查预先建好的
+        # 反向索引，不再对每个异常把整张 `EVIDENCE_SIGNAL` 表扫一遍。
         for a in det.anomalies:
-            for lab, sig in EVIDENCE_SIGNAL.items():
-                if sig != a.signal:
-                    continue
+            for lab in _SIGNAL_LABELS.get(a.signal, ()):
                 if lab == "loss_nan":
                     if a.is_nan:
                         steps[lab].add(a.step_lo)
