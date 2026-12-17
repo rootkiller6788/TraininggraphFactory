@@ -88,12 +88,22 @@ def theil_sen(xs: Sequence[float], ys: Sequence[float]) -> tuple[float, float]:
     # 两两斜率直接建成列表。这是 O(n²) 的循环，越简单越好：列表推导省掉
     # 每轮的名字查找与 append，斜率顺序与逐对 (i, j) 的遍历顺序完全一致，
     # 因此后面的中位数逐位不变。
-    slopes = [
-        (ys[j] - ys[i]) / dx
-        for i in range(n - 1)
-        for j in range(i + 1, n)
-        if (dx := xs[j] - xs[i]) != 0.0
-    ]
+    # 调用方的步号在分层内严格递增（每个步只出现一次）：先 O(n) 确认一下，
+    # 是递增就省掉逐对的 `dx != 0` 过滤；不是递增才退回带过滤的老写法。
+    # 两种写法的斜率列表逐位相同（同样的 (i, j) 顺序、同一次减法）。
+    if all(xs[i] < xs[i + 1] for i in range(n - 1)):
+        slopes = [
+            (ys[j] - ys[i]) / (xs[j] - xs[i])
+            for i in range(n - 1)
+            for j in range(i + 1, n)
+        ]
+    else:
+        slopes = [
+            (ys[j] - ys[i]) / dx
+            for i in range(n - 1)
+            for j in range(i + 1, n)
+            if (dx := xs[j] - xs[i]) != 0.0
+        ]
     # 中位数就地排序：`median()` 会先 `sorted()` 拷贝一份，而这两个列表
     # 用完就丢（斜率有几千个，拷贝不便宜）。取值规则与 `median` 完全一致。
     b = 0.0
