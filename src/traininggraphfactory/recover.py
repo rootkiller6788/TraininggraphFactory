@@ -240,7 +240,8 @@ def _resolved_steps(run: Any, al: Any | None) -> Iterator[tuple[Any, int]]:
         if i < 0:
             continue
         st, b0, b1 = bounds[i]
-        if t_ref < b0 or t_ref >= b1:
+        # i 是「最后一个起点 ≤ t_ref」，t_ref ≥ b0 恒成立。
+        if t_ref >= b1:
             continue
         yield e, st
 

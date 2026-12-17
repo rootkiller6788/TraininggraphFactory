@@ -445,7 +445,8 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
                         n_bad += 1
                         continue
                     assigned, b0, b1 = bounds[idx]
-                    if t_ref < b0 or t_ref >= b1:
+                    # idx/i 是「最后一个起点 ≤ t_ref」，所以 t_ref ≥ b0 恒成立。
+                    if t_ref >= b1:
                         append(None)
                         n_bad += 1
                         continue
@@ -462,7 +463,8 @@ def align(run: Any, cfg: Mapping[str, Any], *, only: Sequence[str] | None = None
                         n_bad += 1
                         continue
                     assigned, b0, b1 = bounds[i]
-                    if t_ref < b0 or t_ref >= b1:
+                    # idx/i 是「最后一个起点 ≤ t_ref」，所以 t_ref ≥ b0 恒成立。
+                    if t_ref >= b1:
                         append(None)
                         n_bad += 1
                         continue
