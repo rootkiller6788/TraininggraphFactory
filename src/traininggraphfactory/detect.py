@@ -250,7 +250,11 @@ def detect(
 
     anomalies: list[Anomaly] = []
     for sig in monitored:
-        hits = sorted(raw[sig], key=lambda t: t[0])
+        hits = raw[sig]
+        # 命中按步表顺序追加：步表按步号升序时（对齐产出与读回路径都如此）
+        # 列表已经有序，只有乱序输入才需要排序。判定与排序结果逐位相同。
+        if any(hits[i][0] > hits[i + 1][0] for i in range(len(hits) - 1)):
+            hits = sorted(hits, key=lambda t: t[0])
         for lo, hi, members in _episodes(hits):
             if len(members) < min_episode:
                 continue
