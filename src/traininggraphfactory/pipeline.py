@@ -255,8 +255,11 @@ def _cell(v: Any) -> str:
 
 def _csv(rows: Sequence[Mapping[str, Any]], columns: Sequence[str]) -> str:
     lines = [",".join(columns)]
+    cell = _cell
     for r in rows:
-        lines.append(",".join(_cell(r.get(c)) for c in columns))
+        # 每行绑一次 `get`，列循环里不再逐格查属性。
+        get = r.get
+        lines.append(",".join(cell(get(c)) for c in columns))
     return "\n".join(lines) + "\n"
 
 
@@ -277,15 +280,17 @@ def write_outputs(result: PipelineResult, out_dir: Path | str) -> list[Path]:
     from .stats import step_kind
 
     rows = []
+    append_row = rows.append
     for st in result.alignment.step_table:
-        rows.append(
+        # `st.values` 原样展开：原来逐键 `values.get` 只是造一份一模一样的副本。
+        append_row(
             {
                 "step": st.step,
                 "t_ref_begin": st.t_ref_begin,
                 "n_samples": st.n_samples,
                 "n_sources": st.n_sources,
                 "kind": step_kind(st),
-                **{s: st.values.get(s) for s in st.values},
+                **st.values,
             }
         )
     (out / "step_signals.csv").write_text(_csv(rows, _STEP_SIGNAL_COLUMNS), encoding="utf-8")
