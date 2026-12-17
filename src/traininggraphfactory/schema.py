@@ -888,7 +888,7 @@ class Anomaly:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class CausalHop:
     """因果链上的一跳。`layer` 决定它挂在哪张图上，`key` 是它的唯一定位符。"""
 
@@ -910,7 +910,7 @@ class CausalHop:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class Attribution:
     """**五问的答案。** 这就是本项目的交付物。
 
