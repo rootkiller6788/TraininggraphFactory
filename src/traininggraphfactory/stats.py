@@ -291,6 +291,7 @@ def stratified_baselines(
     detrend: bool = True,
     span: float = DETREND_SPAN,
     include_strata: bool = True,
+    include_fallback: bool = True,
 ) -> dict[tuple[str, str], Baseline]:
     """`(信号, 步类型) → 基线`。
 
@@ -299,16 +300,19 @@ def stratified_baselines(
 
     `include_strata=False` 时只拟合全量那一档。不分层的消融只需要它，
     分层那几档算出来也没有人读 —— 拟合是 O(n²)，白算一次都不划算。
+    同理 `include_fallback=False` 时不拟合全量兜底档：分层模式且不兜底时
+    （`stratum_fallback="none"`），检出只会查各分层，全量那一档没人读。
     """
     groups = strata(step_table) if include_strata else {}
     out: dict[tuple[str, str], Baseline] = {}
     for sig in signals:
         # 直接读 `values`（`get` 只是转发）：每个信号要把全表与各分层再过一遍，
         # 这里省下的是逐行的 Python 方法调用。
-        overall = [(ss.step, ss.values.get(sig)) for ss in step_table]
-        b_all = fit_baseline(sig, fallback_kind, overall, floor_ratio, detrend=detrend, span=span)
-        if b_all is not None:
-            out[(sig, fallback_kind)] = b_all
+        if include_fallback:
+            overall = [(ss.step, ss.values.get(sig)) for ss in step_table]
+            b_all = fit_baseline(sig, fallback_kind, overall, floor_ratio, detrend=detrend, span=span)
+            if b_all is not None:
+                out[(sig, fallback_kind)] = b_all
         for kind, members in groups.items():
             if len(members) < min_stratum_size:
                 continue

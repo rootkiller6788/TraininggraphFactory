@@ -180,6 +180,8 @@ def detect(
     allow_fallback = not stratify or fallback_mode == "all"
     if baselines is None:
         if stratify:
+            # `allow_fallback=False` 时全量兜底档没人读（分层样本不足的步如实
+            # 不判定），连带它的拟合都是白算 —— 直接不拟合。
             baselines = stratified_baselines(
                 step_table,
                 monitored,
@@ -188,6 +190,7 @@ def detect(
                 fallback_kind=_FALLBACK_KIND,
                 detrend=detrend,
                 span=span,
+                include_fallback=allow_fallback,
             )
         else:
             # 消融开关：**不分层**。留着它是为了让「分层有必要吗」这个问题
