@@ -579,7 +579,9 @@ class StepSignal:
         )
 
 
-@dataclass(frozen=True)
+# 对齐报告与模型评分是一次对齐里反复构造的值对象（每种来源试三种假设），
+# 内部只读使用，和 Event / StepTrace 一样走普通 slots 构造。
+@dataclass(slots=True)
 class AlignmentReport:
     """每个来源的时钟对齐结果。**注入量与估计量并排** —— 这就是校准。
 
@@ -638,7 +640,7 @@ class AlignmentReport:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class AlignmentModel:
     """**一种对齐假设**在某个来源上的拟合结果。
 
