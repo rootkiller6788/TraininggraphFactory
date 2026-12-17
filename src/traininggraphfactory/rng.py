@@ -147,6 +147,27 @@ class Rng:
         self._spare = r * math.sin(theta)
         return mu + sigma * r * math.cos(theta)
 
+    def unit_normal(self) -> float:
+        """标准正态 `normal(0.0, 1.0)` 的专用路径，抽样序列逐位相同。
+
+        省掉每次调用的 `mu + sigma * z`（`0.0 + 1.0 * z` 在 IEEE 下等于
+        `0.0 + z`，包括 `-0.0` 的符号）。模拟里绝大多数正态量都是标准正态。
+        """
+        spare = self._spare
+        if spare is not None:
+            self._spare = None
+            return 0.0 + spare
+        rnd = self._r.random
+        u1 = rnd()
+        u2 = rnd()
+        # u1 不能为 0，否则 log 发散。MT19937 能取到 0，这里必须挡。
+        if u1 <= 0.0:
+            u1 = 1e-12
+        r = math.sqrt(-2.0 * math.log(u1))
+        theta = 2.0 * math.pi * u2
+        self._spare = r * math.sin(theta)
+        return 0.0 + r * math.cos(theta)
+
     def lognormal(self, mu: float = 0.0, sigma: float = 1.0) -> float:
         return math.exp(self.normal(mu, sigma))
 

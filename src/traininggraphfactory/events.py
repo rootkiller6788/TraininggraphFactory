@@ -348,6 +348,10 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     metric_normal = metric_rng.normal
     io_normal = io_rng.normal
     resource_normal = resource_rng.normal
+    # 标准正态（mu=0, sigma=1）走专用方法，省掉每次调用的 `mu + sigma * z`。
+    job_unit = job_rng.unit_normal
+    metric_unit = metric_rng.unit_normal
+    resource_unit = resource_rng.unit_normal
 
     traces: list[StepTrace] = []
     events: list[Event] = []
@@ -417,7 +421,7 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         # ---- 一批数据的长度（数据层的输入）
         lens = []
         for i in range(batch):
-            z = job_normal(0.0, 1.0)
+            z = job_unit()
             ln = seq_len * (1.0 + cv * z)
             lens.append(max(4, int(round(ln))))
         tokens = int(round(sum(lens) * eff["token_mult"]))
@@ -472,10 +476,10 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
 
         # ---- 信号值
         loss_trend = loss0 * (loss_decay ** s)
-        loss = loss_trend * eff["loss_mult"] * (1.0 + loss_noise * metric_normal(0.0, 1.0))
+        loss = loss_trend * eff["loss_mult"] * (1.0 + loss_noise * metric_unit())
         grad_norm = (
             grad_base
-            * math.exp(grad_sigma * metric_normal(0.0, 1.0))
+            * math.exp(grad_sigma * metric_unit())
             * eff["grad_mult"]
         )
         lr = base_lr * eff["lr_mult"]
@@ -484,8 +488,8 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
 
         gpu0_util = 100.0 * compute_ms / step_time_ms
         gpu1_util = min(100.0, gpu0_util * 0.92 + 2.0)
-        cpu_util = min(99.0, 34.0 * eff["overhead_mult"] ** 0.6 + 1.5 * resource_normal(0.0, 1.0))
-        ram_bytes = (16.0e9 + tokens * 9000.0) * (1.0 + 0.004 * resource_normal(0.0, 1.0))
+        cpu_util = min(99.0, 34.0 * eff["overhead_mult"] ** 0.6 + 1.5 * resource_unit())
+        ram_bytes = (16.0e9 + tokens * 9000.0) * (1.0 + 0.004 * resource_unit())
         vram_bytes = (
             params_m * 1e6 * bytes_per_param * (1.0 + vram_opt_mult)
         ) * eff["vram_mult"] + tokens * bytes_per_activation
@@ -495,11 +499,11 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
             disk_mbps = 60.0 * eff["disk_mult"]
         else:
             disk_mbps = 8.0 * eff["disk_mult"]
-        net_mbps = net_mbps_base * (1.0 + 0.03 * resource_normal(0.0, 1.0))
+        net_mbps = net_mbps_base * (1.0 + 0.03 * resource_unit())
         eval_loss = None
         if is_eval:
             eval_loss = (
-                loss_trend * 0.92 * eff["eval_mult"] * (1.0 + 0.02 * metric_normal(0.0, 1.0))
+                loss_trend * 0.92 * eff["eval_mult"] * (1.0 + 0.02 * metric_unit())
             )
 
         # 位置传参（字段顺序即类型契约）：每步一条，关键字的字段名匹配
