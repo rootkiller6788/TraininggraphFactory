@@ -321,6 +321,8 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
     bytes_per_activation = float(run["bytes_per_token_activation"])
     disk_mbps_write = float(run["disk_mbps_write"])
     net_mbps_base = float(run["net_mbps_base"])
+    # 每步的上限乘积（原来在步循环里每一步重算一遍）。
+    max_tokens_cap = max_seq_len * batch * 8
 
     # 初始配置。**它必须在事件流里**，否则「当时用的是哪份配置」无从回答。
     init_config: dict[str, Any] = {
@@ -419,13 +421,12 @@ def simulate(cfg: Mapping[str, Any]) -> SimRun:
         jit_io = io_normal(0.0, 0.004)
 
         # ---- 一批数据的长度（数据层的输入）
-        lens = []
-        for i in range(batch):
-            z = job_unit()
-            ln = seq_len * (1.0 + cv * z)
-            lens.append(max(4, int(round(ln))))
+        # 列表推导把逐条抽样的循环压进一个推导帧：抽取顺序与 `sum(lens)` 的
+        # 加和顺序都不变，只是少了每条的赋值与 append 方法调用。
+        lens = [max(4, int(round(seq_len * (1.0 + cv * job_unit())))) for _ in range(batch)]
         tokens = int(round(sum(lens) * eff["token_mult"]))
-        tokens = min(tokens, max_seq_len * batch * 8)
+        if tokens > max_tokens_cap:
+            tokens = max_tokens_cap
 
         # ---- 计算与开销
         compute_ms = (base_compute_ms + per_token_ms * tokens) * eff["compute_mult"]
