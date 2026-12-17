@@ -582,7 +582,9 @@ def _build_step_table(
             # `step_vals.get` 每条事件要调好几次（资源采样一次就 7 个信号）：
             # 绑成局部名，省掉每次取值前的属性+方法查找。
             bucket_get = step_vals.get
-            n_vals = 0
+            # 现在只关心「这条事件有没有留下至少一个值」，不关心个数：布尔赋值
+            # 比整数自增省一次加法（逐值热路径上省下的是每值一次的 BINARY_OP）。
+            got = False
             for key, sig in signals:
                 v = payload_get(key)
                 if v is None:
@@ -603,8 +605,8 @@ def _build_step_table(
                 if bucket is None:
                     bucket = step_vals[sig] = []
                 bucket.append(x)
-                n_vals += 1
-            if n_vals:
+                got = True
+            if got:
                 step_sources[st].add(src)
 
     table: list[StepSignal] = []
