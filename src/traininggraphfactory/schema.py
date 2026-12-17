@@ -805,7 +805,7 @@ class StateTransition:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class ResourcePressure:
     """某个资源在某个窗口里的压力。`normalized` 是**相对它自己的基线**归一化后的
     峰值 —— 不归一化的话，VRAM（几十 GB）会永远压过 GPU 利用率（百分比），
@@ -845,7 +845,7 @@ class ResourcePressure:
 # --------------------------------------------------------------------------- #
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class Anomaly:
     """检出到的一段异常。**连续被标记的步聚成一个 episode** ——
     逐步报出来会让「一次 loss spike」变成三条异常，召回率立刻虚高。"""
@@ -983,7 +983,7 @@ class Attribution:
         )
 
 
-@dataclass(frozen=True)
+@dataclass(slots=True)
 class TruthRecord:
     """注入的根因**及其在事件流里真实留下的痕迹**。
 
