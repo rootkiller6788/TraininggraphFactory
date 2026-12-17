@@ -142,12 +142,24 @@ class Lineage:
         return n
 
     def add_edge(self, src: str, dst: str, label: str = "") -> None:
-        for end in (src, dst):
-            if end not in self._nodes:
-                raise ValueError(f"边 {src}->{dst} 的端点 {end!r} 不在图里")
+        nodes = self._nodes
+        if src not in nodes or dst not in nodes:
+            for end in (src, dst):
+                if end not in nodes:
+                    raise ValueError(f"边 {src}->{dst} 的端点 {end!r} 不在图里")
         self._edges.add((src, dst, label))
-        self._parents.setdefault(dst, set()).add(src)
-        self._children.setdefault(src, set()).add(dst)
+        # get-or-create 代替 `setdefault(dst, set())`：后者每次都先造一个空
+        # 集合再丢掉（绝大多数边加在已存在的端点上）。
+        parents = self._parents.get(dst)
+        if parents is None:
+            self._parents[dst] = {src}
+        else:
+            parents.add(src)
+        children = self._children.get(src)
+        if children is None:
+            self._children[src] = {dst}
+        else:
+            children.add(dst)
 
     # -- 查询 --------------------------------------------------------------
 
